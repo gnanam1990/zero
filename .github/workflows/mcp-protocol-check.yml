@@ -22,7 +22,7 @@ jobs:
           cache: true
       - name: Format evidence
         run: |
-          gofmt -w internal/mcp/negotiate.go internal/mcp/negotiate_test.go internal/mcp/protocol_negotiation_integration_test.go internal/mcp/protocol.go internal/mcp/client.go internal/mcp/network_client.go internal/mcp/aimlapi.go
+          gofmt -w internal/mcp/negotiate.go internal/mcp/negotiate_test.go internal/mcp/protocol_negotiation_integration_test.go internal/mcp/protocol_legacy_compatibility_test.go internal/mcp/protocol.go internal/mcp/client.go internal/mcp/network_client.go internal/mcp/aimlapi.go
           git diff --binary > "$RUNNER_TEMP/format.patch"
       - name: Test fixed MCP client with race detector
         run: |
@@ -72,6 +72,29 @@ jobs:
           grep -q -- 'FAIL: TestNegotiateProtocol/conjunction_separated_supported_list' "$RUNNER_TEMP/conjunction-before.log"
           grep -q -- 'FAIL: TestNegotiateProtocol/or_separated_supported_list' "$RUNNER_TEMP/conjunction-before.log"
           if grep -q -- 'build failed' "$RUNNER_TEMP/conjunction-before.log"; then exit 1; fi
+      - name: Compare legacy server compatibility with main and the prior PR
+        run: |
+          git fetch --no-tags https://github.com/gnanam1990/zero.git bc761a0874c9280931bcc9b29fe1427d324ac64c
+          git worktree add --detach "$RUNNER_TEMP/legacy-main" 06b397846a4779135e52250aa8766ba427823672
+          git worktree add --detach "$RUNNER_TEMP/legacy-before" bc761a0874c9280931bcc9b29fe1427d324ac64c
+          cp internal/mcp/protocol_legacy_compatibility_test.go "$RUNNER_TEMP/legacy-main/internal/mcp/"
+          cp internal/mcp/protocol_legacy_compatibility_test.go "$RUNNER_TEMP/legacy-before/internal/mcp/"
+          cd "$RUNNER_TEMP/legacy-main"
+          # Main accepts the explicit unsupported counteroffer; that row is
+          # deliberately rejected by the fix and is tested in the fixed suite.
+          go test -v -count=1 ./internal/mcp -run '^TestHTTPProtocolLegacyCompatibility$/(counteroffer|spec_error|spec_error_400|no_list|invalid_params|must_be|plain_400|supported_message|missing_version|echo)$' > "$RUNNER_TEMP/legacy-main.log" 2>&1
+          cat "$RUNNER_TEMP/legacy-main.log"
+          cd "$RUNNER_TEMP/legacy-before"
+          set +e
+          go test -v -count=1 ./internal/mcp -run '^TestHTTPProtocolLegacyCompatibility$' > "$RUNNER_TEMP/legacy-before.log" 2>&1
+          result=$?
+          set -e
+          cat "$RUNNER_TEMP/legacy-before.log"
+          if [ "$result" -eq 0 ]; then echo 'Legacy regressions unexpectedly passed'; exit 1; fi
+          for mode in spec_error spec_error_400 no_list invalid_params must_be plain_400 missing_version; do
+            grep -q -- "FAIL: TestHTTPProtocolLegacyCompatibility/$mode " "$RUNNER_TEMP/legacy-before.log"
+          done
+          if grep -q -- 'build failed' "$RUNNER_TEMP/legacy-before.log"; then exit 1; fi
       - name: Verify the reported gh preview regression
         run: |
           git fetch --no-tags https://github.com/Twigpine/zero.git f78520eaa452f8d7971e5409f5c08c3cea721601
@@ -108,5 +131,7 @@ jobs:
             ${{ runner.temp }}/before.log
             ${{ runner.temp }}/review-before.log
             ${{ runner.temp }}/conjunction-before.log
+            ${{ runner.temp }}/legacy-main.log
+            ${{ runner.temp }}/legacy-before.log
             ${{ runner.temp }}/gh-before.log
             ${{ runner.temp }}/gh-after.log
