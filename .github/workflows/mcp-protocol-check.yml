@@ -22,7 +22,7 @@ jobs:
           cache: true
       - name: Format evidence
         run: |
-          gofmt -w internal/mcp/negotiate.go internal/mcp/negotiate_test.go internal/mcp/protocol_negotiation_integration_test.go internal/mcp/protocol_legacy_compatibility_test.go internal/mcp/protocol.go internal/mcp/client.go internal/mcp/network_client.go internal/mcp/aimlapi.go
+          gofmt -w internal/mcp/negotiate.go internal/mcp/negotiate_test.go internal/mcp/protocol_negotiation_integration_test.go internal/mcp/protocol_legacy_compatibility_test.go internal/mcp/protocol.go internal/mcp/client.go internal/mcp/network_client.go internal/mcp/aimlapi.go internal/mcp/aimlapi_scrub_test.go
           git diff --binary > "$RUNNER_TEMP/format.patch"
       - name: Test fixed MCP client with race detector
         run: |
@@ -121,6 +121,34 @@ jobs:
           sed -i '/"--pattern":/a\	"--preview": true,' internal/sandbox/analyzer.go
           go test -count=1 ./internal/sandbox -run '^TestReviewGHPreviewValueKeepsNetwork$' > "$RUNNER_TEMP/gh-after.log" 2>&1
           cat "$RUNNER_TEMP/gh-after.log"
+      - name: Check the remaining extensions alias in the existing help finding
+        run: |
+          git fetch --no-tags https://github.com/Twigpine/zero.git aecddca38a5e11cf6cebc64b73d8c13ea08c06eb
+          git worktree add --detach "$RUNNER_TEMP/gh-alias" aecddca38a5e11cf6cebc64b73d8c13ea08c06eb
+          cat > "$RUNNER_TEMP/gh-alias/internal/sandbox/review_extensions_alias_test.go" <<'GO'
+          package sandbox
+          import "testing"
+          func TestReviewExtensionsAliasForwardsHelp(t *testing.T) {
+              for _, script := range []string{"gh extensions exec myext --help", "if %ERRORLEVEL% == 0 gh extensions exec myext --help"} {
+                  risk := classifyCommand(script)
+                  if !HasRiskCategory(risk, "network") { t.Errorf("%q: missing network category: %v", script, risk.Categories) }
+              }
+              for _, script := range []string{"gh extensions list", "gh extensions --help exec myext"} {
+                  if HasRiskCategory(classifyCommand(script), "network") { t.Errorf("%q must stay local", script) }
+              }
+          }
+          GO
+          cd "$RUNNER_TEMP/gh-alias"
+          set +e
+          go test -count=1 ./internal/sandbox -run '^TestReviewExtensionsAliasForwardsHelp$' > "$RUNNER_TEMP/gh-alias-before.log" 2>&1
+          result=$?
+          set -e
+          cat "$RUNNER_TEMP/gh-alias-before.log"
+          if [ "$result" -eq 0 ]; then echo 'Remaining alias no longer reproduces'; exit 1; fi
+          grep -q -- 'missing network category' "$RUNNER_TEMP/gh-alias-before.log"
+          sed -i 's/subs\[0\] == "ext")/subs[0] == "ext" || subs[0] == "extensions")/' internal/sandbox/analyzer.go
+          go test -count=1 ./internal/sandbox -run '^TestReviewExtensionsAliasForwardsHelp$' > "$RUNNER_TEMP/gh-alias-after.log" 2>&1
+          cat "$RUNNER_TEMP/gh-alias-after.log"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
@@ -135,3 +163,5 @@ jobs:
             ${{ runner.temp }}/legacy-before.log
             ${{ runner.temp }}/gh-before.log
             ${{ runner.temp }}/gh-after.log
+            ${{ runner.temp }}/gh-alias-before.log
+            ${{ runner.temp }}/gh-alias-after.log
