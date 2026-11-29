@@ -82,7 +82,7 @@ jobs:
           cd "$RUNNER_TEMP/legacy-main"
           # Main accepts the explicit unsupported counteroffer; that row is
           # deliberately rejected by the fix and is tested in the fixed suite.
-          go test -v -count=1 ./internal/mcp -run '^TestHTTPProtocolLegacyCompatibility$/(counteroffer|spec_error|spec_error_400|no_list|invalid_params|must_be|plain_400|supported_message|missing_version|echo)$' > "$RUNNER_TEMP/legacy-main.log" 2>&1
+          go test -v -count=1 ./internal/mcp -run '^TestHTTPProtocolLegacyCompatibility$/^(counteroffer|spec_error|spec_error_400|no_list|invalid_params|must_be|plain_400|supported_message|missing_version|echo)$' > "$RUNNER_TEMP/legacy-main.log" 2>&1
           cat "$RUNNER_TEMP/legacy-main.log"
           cd "$RUNNER_TEMP/legacy-before"
           set +e
