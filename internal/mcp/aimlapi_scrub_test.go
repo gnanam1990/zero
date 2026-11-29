@@ -481,7 +481,7 @@ func TestAIMLAPIMCPScrubsEveryKeySentAcrossRedirectHops(t *testing.T) {
 		hopKey string
 		// A JSON-RPC initialize rejection gets one final legacy proposal.
 		wantHops int
-		second func(*http.Request, json.RawMessage) (*http.Response, error)
+		second   func(*http.Request, json.RawMessage) (*http.Response, error)
 	}{
 		{
 			name:     "error echoes the first hop's key",
