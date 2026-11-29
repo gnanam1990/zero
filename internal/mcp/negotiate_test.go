@@ -129,17 +129,17 @@ func TestNegotiateProtocol(t *testing.T) {
 func TestNegotiateProtocolKeepsFirstErrorAfterLegacyRejection(t *testing.T) {
 	first := &rpcError{Code: -32602, Message: "first invalid params"}
 	for _, last := range []error{&rpcError{Code: -32603, Message: "legacy fallback failed"}, errors.New("connection closed")} {
-	var proposals []string
-	_, err := negotiateProtocol(context.Background(), func(_ context.Context, _ string, params any, _ any) error {
-		proposals = append(proposals, params.(map[string]any)["protocolVersion"].(string))
-		if len(proposals) == 1 {
-			return first
+		var proposals []string
+		_, err := negotiateProtocol(context.Background(), func(_ context.Context, _ string, params any, _ any) error {
+			proposals = append(proposals, params.(map[string]any)["protocolVersion"].(string))
+			if len(proposals) == 1 {
+				return first
+			}
+			return last
+		})
+		if !reflect.DeepEqual(proposals, []string{"2025-11-25", "2024-11-05"}) || !errors.Is(err, first) || errors.Is(err, last) {
+			t.Fatalf("proposals=%v error=%v; want one legacy fallback and the first error", proposals, err)
 		}
-		return last
-	})
-	if !reflect.DeepEqual(proposals, []string{"2025-11-25", "2024-11-05"}) || !errors.Is(err, first) || errors.Is(err, last) {
-		t.Fatalf("proposals=%v error=%v; want one legacy fallback and the first error", proposals, err)
-	}
 	}
 }
 
