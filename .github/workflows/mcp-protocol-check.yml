@@ -95,6 +95,42 @@ jobs:
             grep -q -- "FAIL: TestHTTPProtocolLegacyCompatibility/$mode " "$RUNNER_TEMP/legacy-before.log"
           done
           if grep -q -- 'build failed' "$RUNNER_TEMP/legacy-before.log"; then exit 1; fi
+      - name: Prove the latest review regressions fail on the prior PR
+        run: |
+          git fetch --no-tags https://github.com/gnanam1990/zero.git 4bad5f468b1728ca24a029b5fa71b1cb5cf80b3e
+          git worktree add --detach "$RUNNER_TEMP/late-hint-before" 4bad5f468b1728ca24a029b5fa71b1cb5cf80b3e
+          cp internal/mcp/negotiate_test.go "$RUNNER_TEMP/late-hint-before/internal/mcp/"
+          cd "$RUNNER_TEMP/late-hint-before"
+          set +e
+          go test -count=1 ./internal/mcp -run 'TestNegotiateProtocolUsesHintsFromTheLegacyAttempt|TestNegotiateProtocol/(ordinary_invalid_params|RPC_authentication_failure)$' > "$RUNNER_TEMP/latest-review-before.log" 2>&1
+          result=$?
+          set -e
+          cat "$RUNNER_TEMP/latest-review-before.log"
+          if [ "$result" -eq 0 ]; then echo 'Latest regressions unexpectedly passed'; exit 1; fi
+          grep -q -- 'FAIL: TestNegotiateProtocolUsesHintsFromTheLegacyAttempt' "$RUNNER_TEMP/latest-review-before.log"
+          grep -q -- 'FAIL: TestNegotiateProtocol/ordinary_invalid_params' "$RUNNER_TEMP/latest-review-before.log"
+          grep -q -- 'FAIL: TestNegotiateProtocol/RPC_authentication_failure' "$RUNNER_TEMP/latest-review-before.log"
+          if grep -q -- 'build failed' "$RUNNER_TEMP/latest-review-before.log"; then exit 1; fi
+      - name: Check merged encoding observations and current gh classifications
+        run: |
+          set -o pipefail
+          go test -race -count=1 ./internal/tools -run '^TestWriteFileTool(OverwritePreservesExistingEncoding|EncodingPreservationKeepsWholeFileObservation|EncodingPreservationSurvivesFormatOnWrite|FormatterEditsKeepEncodingButRequireARead)$' 2>&1 | tee "$RUNNER_TEMP/merged-encoding.log"
+          git fetch --no-tags https://github.com/Twigpine/zero.git 3816e97c1b470ee3770fb36a5bf9fc0dc02618cf
+          git worktree add --detach "$RUNNER_TEMP/current-gh" 3816e97c1b470ee3770fb36a5bf9fc0dc02618cf
+          cat > "$RUNNER_TEMP/current-gh/internal/sandbox/review_current_gh_test.go" <<'GO'
+          package sandbox
+          import "testing"
+          func TestReviewCurrentGHClassifications(t *testing.T) {
+              for _, script := range []string{"gh api /user --preview --help", "gh api ' --help'", "gh api \"${BASE}--help\"", "@gh api /user & if 1==1 echo done", "if defined bash gh api /user", "gh extensions exec myext --help", "if %ERRORLEVEL% == 0 gh extensions exec myext --help"} {
+                  if !HasRiskCategory(classifyCommand(script), "network") { t.Errorf("%q lost network", script) }
+              }
+              for _, script := range []string{"gh", "gh help pr", "gh extension list", "gh ext ls"} {
+                  if HasRiskCategory(classifyCommand(script), "network") { t.Errorf("%q must remain local", script) }
+              }
+          }
+          GO
+          cd "$RUNNER_TEMP/current-gh"
+          go test -count=1 ./internal/sandbox -run '^TestReviewCurrentGHClassifications$' 2>&1 | tee "$RUNNER_TEMP/current-gh.log"
       - name: Verify the reported gh preview regression
         run: |
           git fetch --no-tags https://github.com/Twigpine/zero.git f78520eaa452f8d7971e5409f5c08c3cea721601
@@ -161,6 +197,9 @@ jobs:
             ${{ runner.temp }}/conjunction-before.log
             ${{ runner.temp }}/legacy-main.log
             ${{ runner.temp }}/legacy-before.log
+            ${{ runner.temp }}/latest-review-before.log
+            ${{ runner.temp }}/merged-encoding.log
+            ${{ runner.temp }}/current-gh.log
             ${{ runner.temp }}/gh-before.log
             ${{ runner.temp }}/gh-after.log
             ${{ runner.temp }}/gh-alias-before.log
