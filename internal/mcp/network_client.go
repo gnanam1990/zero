@@ -655,6 +655,7 @@ type initializeHTTPRejection struct {
 	cause error
 	// Only strings from clientProtocolVersions may be retained here.
 	versions []string
+	unrelated bool
 }
 
 func (err *initializeHTTPRejection) Error() string { return err.cause.Error() }
@@ -680,6 +681,7 @@ func httpRPCStatusError(server Server, response *http.Response, request rpcMessa
 			// Keep server text and error data out of the entire error chain.
 			// Negotiation only needs the intersection with our fixed versions.
 			safe := &initializeHTTPRejection{cause: httpStatusError(server, response)}
+			safe.unrelated = unrelatedInitializeRejection(rejected.Error)
 			advertised, _ := advertisedProtocolVersions(rejected.Error)
 			for _, version := range clientProtocolVersions {
 				if advertised[version] {
