@@ -495,7 +495,7 @@ func TestAIMLAPIMCPScrubsEveryKeySentAcrossRedirectHops(t *testing.T) {
 		{
 			name:     "status body after a hop that dropped the key",
 			location: "https://user@mcp.aimlapi.com/mcp",
-			wantHops: 2,
+			wantHops: 3,
 			second: func(request *http.Request, _ json.RawMessage) (*http.Response, error) {
 				return fakeHTTPResponse(request, http.StatusPaymentRequired, `{"error":"invalid credential `+first+`"}`), nil
 			},
@@ -531,6 +531,9 @@ func TestAIMLAPIMCPScrubsEveryKeySentAcrossRedirectHops(t *testing.T) {
 			// With no key, net/http fills Basic auth from the hop's own userinfo.
 			if tc.hopKey == "" && (strings.Contains(auth[1], first) || strings.Contains(auth[1], second)) {
 				t.Fatalf("redirect hop Authorization = %q, want no automatic key", auth[1])
+			}
+			if tc.hopKey == "" && auth[2] != "Bearer "+second {
+				t.Fatalf("legacy retry Authorization = %q, want the current key on the original endpoint", auth[2])
 			}
 			if err == nil {
 				t.Fatal("initialize succeeded against a failing server")

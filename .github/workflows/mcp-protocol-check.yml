@@ -145,6 +145,27 @@ jobs:
           GO
           cd "$RUNNER_TEMP/current-gh"
           go test -count=1 ./internal/sandbox -run '^TestReviewCurrentGHClassifications$' 2>&1 | tee "$RUNNER_TEMP/current-gh.log"
+      - name: Prove other HTTP refusal statuses worked on main and regressed in the prior PR
+        run: |
+          git fetch --no-tags https://github.com/gnanam1990/zero.git 2229cbb06c1918fc35ea8946fbf864ac9de4016c
+          git worktree add --detach "$RUNNER_TEMP/status-main" 2c509ce9dcef1dd57388edf359ef7e40d498cf47
+          git worktree add --detach "$RUNNER_TEMP/status-before" 2229cbb06c1918fc35ea8946fbf864ac9de4016c
+          cp internal/mcp/protocol_legacy_compatibility_test.go "$RUNNER_TEMP/status-main/internal/mcp/"
+          cp internal/mcp/protocol_legacy_compatibility_test.go "$RUNNER_TEMP/status-before/internal/mcp/"
+          cd "$RUNNER_TEMP/status-main"
+          go test -v -count=1 ./internal/mcp -run '^TestHTTPProtocolLegacyCompatibility$/^(validation_422|spec_error_422|plain_406|plain_500)$' > "$RUNNER_TEMP/status-main.log" 2>&1
+          cat "$RUNNER_TEMP/status-main.log"
+          cd "$RUNNER_TEMP/status-before"
+          set +e
+          go test -v -count=1 ./internal/mcp -run '^TestHTTPProtocolLegacyCompatibility$/^(validation_422|spec_error_422|plain_406|plain_500)$' > "$RUNNER_TEMP/status-before.log" 2>&1
+          result=$?
+          set -e
+          cat "$RUNNER_TEMP/status-before.log"
+          if [ "$result" -eq 0 ]; then echo 'HTTP status regressions unexpectedly passed'; exit 1; fi
+          for mode in validation_422 spec_error_422 plain_406 plain_500; do
+            grep -q -- "FAIL: TestHTTPProtocolLegacyCompatibility/$mode " "$RUNNER_TEMP/status-before.log"
+          done
+          if grep -q -- 'build failed' "$RUNNER_TEMP/status-before.log"; then exit 1; fi
       - name: Verify the reported gh preview regression
         run: |
           git fetch --no-tags https://github.com/Twigpine/zero.git f78520eaa452f8d7971e5409f5c08c3cea721601
@@ -213,6 +234,8 @@ jobs:
             ${{ runner.temp }}/legacy-before.log
             ${{ runner.temp }}/latest-review-before.log
             ${{ runner.temp }}/counteroffer-before.log
+            ${{ runner.temp }}/status-main.log
+            ${{ runner.temp }}/status-before.log
             ${{ runner.temp }}/merged-encoding.log
             ${{ runner.temp }}/current-gh.log
             ${{ runner.temp }}/gh-before.log
