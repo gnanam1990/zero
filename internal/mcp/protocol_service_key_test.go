@@ -86,35 +86,55 @@ func TestHTTPRejectionStopsForExplicitUnrelatedRPCFailures(t *testing.T) {
 						t.Run(fmt.Sprintf("%s/injected=%v/%d/hints=%v/%s", transport, injected, status, hints, kind), func(t *testing.T) {
 							server := aimlapiTestServer("aimlapi", aimlapi.MCPServerURL)
 							server.Type = transport
-							if !injected { server.Headers = map[string]string{"Authorization": "Bearer user-token"} }
+							if !injected {
+								server.Headers = map[string]string{"Authorization": "Bearer user-token"}
+							}
 							request, err := http.NewRequest(http.MethodPost, server.URL, nil)
-							if err != nil { t.Fatal(err) }
+							if err != nil {
+								t.Fatal(err)
+							}
 							request.Header.Set("Authorization", "Bearer "+scrubTestKey)
 							data := map[string]any{"echo": scrubTestKey[:8]}
 							message := "Invalid params"
-							if kind == "authentication" { message = "Unauthorized" }
-							if kind == "missing field" { data["missing"] = "clientInfo" }
-							if hints { data["supported"] = []string{"2025-06-18"} }
+							if kind == "authentication" {
+								message = "Unauthorized"
+							}
+							if kind == "missing field" {
+								data["missing"] = "clientInfo"
+							}
+							if hints {
+								data["supported"] = []string{"2025-06-18"}
+							}
 							body := rpcReply(json.RawMessage("1"), "error", map[string]any{"code": -32602, "message": message, "data": data})
 							var proposals []string
 							_, err = negotiateProtocol(context.Background(), func(_ context.Context, method string, params any, _ any) error {
 								proposals = append(proposals, params.(map[string]any)["protocolVersion"].(string))
-								if len(proposals) > 1 { return nil }
+								if len(proposals) > 1 {
+									return nil
+								}
 								response := fakeHTTPResponse(request, status, body)
 								defer response.Body.Close()
 								return httpRPCStatusError(server, response, rpcMessage{ID: 1, Method: method}, scrubTestKey)
 							})
 							if kind != "generic invalid params" {
-								if err == nil || len(proposals) != 1 { t.Fatalf("explicit unrelated rejection: proposals=%v error=%v; want one failed request", proposals, err) }
+								if err == nil || len(proposals) != 1 {
+									t.Fatalf("explicit unrelated rejection: proposals=%v error=%v; want one failed request", proposals, err)
+								}
 								if injected {
 									for cause := err; cause != nil; cause = errors.Unwrap(cause) {
-										if !strings.Contains(cause.Error(), "response body omitted") || strings.Contains(cause.Error(), scrubTestKey[:8]) { t.Fatal("unrelated-rejection classification retained server text") }
+										if !strings.Contains(cause.Error(), "response body omitted") || strings.Contains(cause.Error(), scrubTestKey[:8]) {
+											t.Fatal("unrelated-rejection classification retained server text")
+										}
 									}
 								}
 							} else {
 								want := legacyProtocolVersion
-								if hints { want = "2025-06-18" }
-								if err != nil || !reflect.DeepEqual(proposals, []string{clientProtocolVersions[0], want}) { t.Fatalf("generic rejection: proposals=%v error=%v; want one compatible retry", proposals, err) }
+								if hints {
+									want = "2025-06-18"
+								}
+								if err != nil || !reflect.DeepEqual(proposals, []string{clientProtocolVersions[0], want}) {
+									t.Fatalf("generic rejection: proposals=%v error=%v; want one compatible retry", proposals, err)
+								}
 							}
 						})
 					}
