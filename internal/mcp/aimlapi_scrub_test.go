@@ -20,6 +20,18 @@ import (
 // it; a shape pattern would leave it alone.
 const scrubTestKey = "aiml0123456789abcdef0123456789abcd"
 
+func TestAIMLAPIErrorRedactionPreservesInitializeRejection(t *testing.T) {
+	original := &initializeHTTPRejection{cause: fmt.Errorf("HTTP 422: server echoed %s", scrubTestKey)}
+	scrubbed := scrubAIMLAPIKeyError(original, scrubTestKey)
+	var rejected *initializeHTTPRejection
+	if !errors.As(scrubbed, &rejected) {
+		t.Fatalf("sanitized initialize rejection lost its retry classification: %v", scrubbed)
+	}
+	for cause := scrubbed; cause != nil; cause = errors.Unwrap(cause) {
+		assertNoPartOf(t, cause.Error(), scrubTestKey)
+	}
+}
+
 // aimlapiEcho stands in for mcp.aimlapi.com over streamable HTTP. It answers
 // each JSON-RPC request with reply(method, id), as a JSON body or as one SSE
 // event, and records the Authorization header every request carried.
