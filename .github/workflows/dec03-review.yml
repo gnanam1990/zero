@@ -28,6 +28,14 @@ jobs:
         run: |
           set -o pipefail
           go test -race -count=1 ./internal/sandbox -run '^TestReviewMarkerPreservesExistingRuntimeGrant$' 2>&1 | tee "$RUNNER_TEMP/marker-base.log"
+      - name: Original regression passes on the author's fixed head
+        run: |
+          git fetch --no-tags https://github.com/Twigpine/zero.git 8105fd63631f2ed6018dcfad0ffbd699efb2d3db
+          git worktree add --detach "$RUNNER_TEMP/marker-fixed" 8105fd63631f2ed6018dcfad0ffbd699efb2d3db
+          cp internal/sandbox/review_runtime_marker_test.go "$RUNNER_TEMP/marker-fixed/internal/sandbox/"
+          cd "$RUNNER_TEMP/marker-fixed"
+          set -o pipefail
+          go test -race -count=1 ./internal/sandbox -run '^TestReviewMarkerPreservesExistingRuntimeGrant$' 2>&1 | tee "$RUNNER_TEMP/marker-fixed.log"
       - name: Same producer and marker fixture regresses on exact PR head
         run: |
           git fetch --no-tags https://github.com/Twigpine/zero.git f015c7edaf94b6203ca99cc8765f1ed16d94709d
@@ -49,3 +57,4 @@ jobs:
           path: |
             ${{ runner.temp }}/marker-base.log
             ${{ runner.temp }}/marker-head.log
+            ${{ runner.temp }}/marker-fixed.log
