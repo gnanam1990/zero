@@ -28,6 +28,20 @@ jobs:
         run: |
           set -o pipefail
           go test -race -count=1 ./internal/mcp 2>&1 | tee "$RUNNER_TEMP/after.log"
+      - name: Prove explicit RPC failures retried before the stop classification fix
+        run: |
+          git fetch --no-tags https://github.com/gnanam1990/zero.git 9e6b85c8beb9e14c8d279bbc1724249c40183109
+          git worktree add --detach "$RUNNER_TEMP/key-stop-before" 9e6b85c8beb9e14c8d279bbc1724249c40183109
+          cp internal/mcp/protocol_service_key_test.go "$RUNNER_TEMP/key-stop-before/internal/mcp/"
+          cd "$RUNNER_TEMP/key-stop-before"
+          set +e
+          go test -count=1 ./internal/mcp -run '^TestHTTPRejectionStopsForExplicitUnrelatedRPCFailures$' > "$RUNNER_TEMP/key-stop-before.log" 2>&1
+          result=$?
+          set -e
+          cat "$RUNNER_TEMP/key-stop-before.log"
+          if [ "$result" -eq 0 ]; then echo 'Explicit-rejection retry regression unexpectedly passed'; exit 1; fi
+          grep -q -- 'want one failed request' "$RUNNER_TEMP/key-stop-before.log"
+          if grep -q -- 'build failed' "$RUNNER_TEMP/key-stop-before.log"; then exit 1; fi
       - name: Prove injected-key initialization lost advertised versions before this fix
         run: |
           git fetch --no-tags https://github.com/gnanam1990/zero.git 720a2d3c6963feede63e1bb907223072f1b16949
@@ -242,6 +256,7 @@ jobs:
             ${{ runner.temp }}/format.patch
             ${{ runner.temp }}/after.log
             ${{ runner.temp }}/key-hints-before.log
+            ${{ runner.temp }}/key-stop-before.log
             ${{ runner.temp }}/before.log
             ${{ runner.temp }}/review-before.log
             ${{ runner.temp }}/conjunction-before.log
