@@ -654,7 +654,7 @@ func (client *remoteSSEClient) failPending(err error) {
 type initializeHTTPRejection struct {
 	cause error
 	// Only strings from clientProtocolVersions may be retained here.
-	versions []string
+	versions  []string
 	unrelated bool
 }
 
