@@ -22,12 +22,26 @@ jobs:
           cache: true
       - name: Format evidence
         run: |
-          gofmt -w internal/mcp/negotiate.go internal/mcp/negotiate_test.go internal/mcp/protocol_negotiation_integration_test.go internal/mcp/protocol_legacy_compatibility_test.go internal/mcp/protocol.go internal/mcp/client.go internal/mcp/network_client.go internal/mcp/aimlapi.go internal/mcp/aimlapi_scrub_test.go
+          gofmt -w internal/mcp/negotiate.go internal/mcp/negotiate_test.go internal/mcp/protocol_negotiation_integration_test.go internal/mcp/protocol_legacy_compatibility_test.go internal/mcp/protocol_service_key_test.go internal/mcp/protocol.go internal/mcp/client.go internal/mcp/network_client.go internal/mcp/aimlapi.go internal/mcp/aimlapi_scrub_test.go
           git diff --binary > "$RUNNER_TEMP/format.patch"
       - name: Test fixed MCP client with race detector
         run: |
           set -o pipefail
           go test -race -count=1 ./internal/mcp 2>&1 | tee "$RUNNER_TEMP/after.log"
+      - name: Prove injected-key initialization lost advertised versions before this fix
+        run: |
+          git fetch --no-tags https://github.com/gnanam1990/zero.git 720a2d3c6963feede63e1bb907223072f1b16949
+          git worktree add --detach "$RUNNER_TEMP/key-hints-before" 720a2d3c6963feede63e1bb907223072f1b16949
+          cp internal/mcp/protocol_service_key_test.go "$RUNNER_TEMP/key-hints-before/internal/mcp/"
+          cd "$RUNNER_TEMP/key-hints-before"
+          set +e
+          go test -count=1 ./internal/mcp -run '^TestInjectedKeyHTTPRejectionRetainsOnlySupportedVersionHints$' > "$RUNNER_TEMP/key-hints-before.log" 2>&1
+          result=$?
+          set -e
+          cat "$RUNNER_TEMP/key-hints-before.log"
+          if [ "$result" -eq 0 ]; then echo 'Injected-key regression unexpectedly passed'; exit 1; fi
+          grep -q -- 'want 2025-06-18' "$RUNNER_TEMP/key-hints-before.log"
+          if grep -q -- 'build failed' "$RUNNER_TEMP/key-hints-before.log"; then exit 1; fi
       - name: Prove the wire regression fails on main
         run: |
           cp internal/mcp/protocol_negotiation_integration_test.go "$RUNNER_TEMP/protocol_negotiation_integration_test.go"
@@ -227,6 +241,7 @@ jobs:
           path: |
             ${{ runner.temp }}/format.patch
             ${{ runner.temp }}/after.log
+            ${{ runner.temp }}/key-hints-before.log
             ${{ runner.temp }}/before.log
             ${{ runner.temp }}/review-before.log
             ${{ runner.temp }}/conjunction-before.log
