@@ -1,0 +1,62 @@
+name: WSL clipboard failure proof
+on:
+  push:
+    branches: [ci/wsl-clipboard-review]
+permissions:
+  contents: read
+jobs:
+  clipboard:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - name: Compare clipboard error exit status while another process holds it
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class ClipboardLock {
+              [DllImport("user32.dll", SetLastError=true)]
+              public static extern bool OpenClipboard(IntPtr owner);
+              [DllImport("user32.dll", SetLastError=true)]
+              public static extern bool CloseClipboard();
+          }
+          '@
+          $source = Get-Content internal/tui/transcript_selection.go -Raw
+          $match = [regex]::Match($source, 'const powershellSetClipboardScript = "([^"]+)"')
+          if (-not $match.Success) { throw 'Could not read the exact production clipboard script' }
+          $script = $match.Groups[1].Value
+          function Run-ClipboardScript([string]$code) {
+              $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
+              $process = [Diagnostics.Process]::new()
+              $process.StartInfo.FileName = 'powershell.exe'
+              $process.StartInfo.Arguments = '-NoProfile -NonInteractive -EncodedCommand ' + $encoded
+              $process.StartInfo.UseShellExecute = $false
+              $process.StartInfo.RedirectStandardInput = $true
+              $process.StartInfo.RedirectStandardError = $true
+              $process.StartInfo.RedirectStandardOutput = $true
+              [void]$process.Start()
+              $process.StandardInput.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('clipboard failure reproduction')))
+              $process.StandardInput.Close()
+              if (-not $process.WaitForExit(20000)) { $process.Kill(); throw 'Clipboard child timed out' }
+              $stderr = $process.StandardError.ReadToEnd()
+              $stdout = $process.StandardOutput.ReadToEnd()
+              [pscustomobject]@{exit=$process.ExitCode;stderr=$stderr;stdout=$stdout}
+              $process.Dispose()
+          }
+          if (-not [ClipboardLock]::OpenClipboard([IntPtr]::Zero)) { throw ('Could not hold runner clipboard: '+[Runtime.InteropServices.Marshal]::GetLastWin32Error()) }
+          try {
+              $before = Run-ClipboardScript $script
+              $after = Run-ClipboardScript ('$ErrorActionPreference = ''Stop''; ' + $script)
+          } finally { [void][ClipboardLock]::CloseClipboard() }
+          @{head=(git rev-parse HEAD);before=$before;after=$after} | ConvertTo-Json -Depth 4 | Set-Content "$env:RUNNER_TEMP/clipboard-proof.json"
+          Get-Content "$env:RUNNER_TEMP/clipboard-proof.json"
+          if ($before.exit -ne 0 -or $before.stderr -notmatch '(?i)clipboard') { throw 'Original script did not silently report success for a real clipboard error' }
+          if ($after.exit -eq 0 -or $after.stderr -notmatch '(?i)clipboard') { throw 'Stop-on-error control did not propagate the clipboard failure' }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: clipboard-proof
+          path: ${{ runner.temp }}/clipboard-proof.json
