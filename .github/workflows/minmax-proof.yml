@@ -1,0 +1,89 @@
+name: Scoped minmax modernization proof
+on:
+  push:
+    branches: [ci/minmax-contribution]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Generate only minmax fixes in approved uncontested packages
+        run: |
+          set -euo pipefail
+          packages=(./internal/cron ./internal/repoinfo ./internal/trace ./internal/workspaceindex)
+          go version | tee "$RUNNER_TEMP/go-version.log"
+          for pass in 1 2 3 4; do
+            git diff --binary -- internal/cron internal/repoinfo internal/trace internal/workspaceindex > "$RUNNER_TEMP/previous.patch"
+            go fix -minmax "${packages[@]}" 2>&1 | tee -a "$RUNNER_TEMP/go-fix.log"
+            git diff --binary -- internal/cron internal/repoinfo internal/trace internal/workspaceindex > "$RUNNER_TEMP/minmax.patch"
+            if cmp -s "$RUNNER_TEMP/previous.patch" "$RUNNER_TEMP/minmax.patch"; then break; fi
+          done
+          test -s "$RUNNER_TEMP/minmax.patch"
+          go fix -minmax "${packages[@]}" 2>&1 | tee -a "$RUNNER_TEMP/go-fix.log"
+          git diff --binary -- internal/cron internal/repoinfo internal/trace internal/workspaceindex > "$RUNNER_TEMP/idempotence.patch"
+          cmp "$RUNNER_TEMP/minmax.patch" "$RUNNER_TEMP/idempotence.patch"
+          while IFS= read -r path; do
+            case "$path" in
+              internal/cron/*.go|internal/repoinfo/*.go|internal/trace/*.go|internal/workspaceindex/*.go) ;;
+              *) echo "Unexpected modified path: $path"; exit 1 ;;
+            esac
+          done < <(git diff --name-only)
+          git diff --stat | tee "$RUNNER_TEMP/diff-stat.log"
+          git diff --check
+      - name: Formatting and vet
+        run: |
+          set -euo pipefail
+          make fmt-check 2>&1 | tee "$RUNNER_TEMP/format.log"
+          go vet ./... 2>&1 | tee "$RUNNER_TEMP/vet.log"
+      - name: Affected package race tests
+        run: |
+          set -euo pipefail
+          go test -race -count=1 ./internal/cron ./internal/repoinfo ./internal/trace ./internal/workspaceindex 2>&1 | tee "$RUNNER_TEMP/affected-race.log"
+      - name: Full tests
+        run: |
+          set -euo pipefail
+          go test ./... 2>&1 | tee "$RUNNER_TEMP/full-tests.log"
+      - name: Release build and smoke
+        run: |
+          set -euo pipefail
+          go run ./cmd/zero-release build 2>&1 | tee "$RUNNER_TEMP/build.log"
+          go run ./cmd/zero-release smoke 2>&1 | tee "$RUNNER_TEMP/smoke.log"
+      - name: Security
+        run: |
+          set -euo pipefail
+          make vulncheck 2>&1 | tee "$RUNNER_TEMP/security.log"
+      - name: Advisory static lint
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          make lint-static 2>&1 | tee "$RUNNER_TEMP/advisory-lint.log"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: minmax-proof
+          path: |
+            ${{ runner.temp }}/minmax.patch
+            ${{ runner.temp }}/idempotence.patch
+            ${{ runner.temp }}/go-version.log
+            ${{ runner.temp }}/go-fix.log
+            ${{ runner.temp }}/diff-stat.log
+            ${{ runner.temp }}/format.log
+            ${{ runner.temp }}/vet.log
+            ${{ runner.temp }}/affected-race.log
+            ${{ runner.temp }}/full-tests.log
+            ${{ runner.temp }}/build.log
+            ${{ runner.temp }}/smoke.log
+            ${{ runner.temp }}/security.log
+            ${{ runner.temp }}/advisory-lint.log
