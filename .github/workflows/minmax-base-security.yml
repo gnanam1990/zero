@@ -1,0 +1,37 @@
+name: Unchanged main security control
+on:
+  push:
+    branches: [ci/minmax-base-security]
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: feb627b2ba6ef2db3c534ebaec05546b2bbe8d96
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Confirm clean main and run the required security gate
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD | tee "$RUNNER_TEMP/base-head.log"
+          test -z "$(git status --porcelain)"
+          go version | tee "$RUNNER_TEMP/base-go-version.log"
+          make vulncheck 2>&1 | tee "$RUNNER_TEMP/base-security.log"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: unchanged-main-security
+          path: |
+            ${{ runner.temp }}/base-head.log
+            ${{ runner.temp }}/base-go-version.log
+            ${{ runner.temp }}/base-security.log
