@@ -72,7 +72,9 @@ func TestHTTPProtocolLegacyCompatibility(t *testing.T) {
 					return
 				}
 				if params.Version == "2024-11-05" {
-					if rejectedSession { w.Header().Set("Mcp-Session-Id", "accepted-session") }
+					if rejectedSession {
+						w.Header().Set("Mcp-Session-Id", "accepted-session")
+					}
 					writeHTTPRPCResponse(t, w, message.ID, map[string]any{"protocolVersion": params.Version})
 					return
 				}
@@ -177,8 +179,8 @@ func TestHTTPProtocolAuthenticationFailureIsNotRetried(t *testing.T) {
 
 func TestHTTPInitializeSessionRequiresAValidatedResponse(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		body string
+		name      string
+		body      string
 		wantError string
 	}{
 		{"accepted", `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05"}}`, ""},
@@ -196,14 +198,22 @@ func TestHTTPInitializeSessionRequiresAValidatedResponse(t *testing.T) {
 			}))
 			defer server.Close()
 			client := &networkClient{server: Server{Name: "session-validation", Type: ServerTypeHTTP, URL: server.URL}, client: server.Client(), nextID: 1}
-			var result struct { ProtocolVersion string `json:"protocolVersion"` }
+			var result struct {
+				ProtocolVersion string `json:"protocolVersion"`
+			}
 			err := client.request(context.Background(), "initialize", map[string]any{"protocolVersion": "2024-11-05"}, &result)
 			wantSession := "candidate-session"
 			if tc.wantError != "" {
 				wantSession = ""
-				if err == nil || !strings.Contains(err.Error(), tc.wantError) { t.Fatalf("error=%v; want %s", err, tc.wantError) }
-			} else if err != nil { t.Fatal(err) }
-			if client.sessionID != wantSession { t.Fatalf("session=%q; want %q", client.sessionID, wantSession) }
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+					t.Fatalf("error=%v; want %s", err, tc.wantError)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if client.sessionID != wantSession {
+				t.Fatalf("session=%q; want %q", client.sessionID, wantSession)
+			}
 		})
 	}
 }
@@ -218,9 +228,17 @@ func TestHTTPSessionIsNotReplacedByOrdinaryResponses(t *testing.T) {
 			defer server.Close()
 			client := &networkClient{server: Server{Name: "session-stability", Type: ServerTypeHTTP, URL: server.URL}, client: server.Client(), nextID: 1, sessionID: "accepted-session"}
 			var err error
-			if strings.HasPrefix(method, "notifications/") { err = client.notify(context.Background(), method, map[string]any{}) } else { err = client.request(context.Background(), method, map[string]any{}, nil) }
-			if err != nil { t.Fatal(err) }
-			if client.sessionID != "accepted-session" { t.Fatalf("%s replaced session with %q", method, client.sessionID) }
+			if strings.HasPrefix(method, "notifications/") {
+				err = client.notify(context.Background(), method, map[string]any{})
+			} else {
+				err = client.request(context.Background(), method, map[string]any{}, nil)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if client.sessionID != "accepted-session" {
+				t.Fatalf("%s replaced session with %q", method, client.sessionID)
+			}
 		})
 	}
 }
