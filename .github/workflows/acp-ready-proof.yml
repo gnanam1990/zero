@@ -1,0 +1,78 @@
+name: ACP readiness diagnostic
+on:
+  push:
+    branches: [ci/acp-ready-proof-20261217]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Prove the existing readiness fence permits generation one
+        run: |
+          set +e
+          go test -race -count=1 ./internal/acp -run '^TestReviewReadySignalDoesNotFenceCompletion$' > "$RUNNER_TEMP/ready-before.log" 2>&1
+          result=$?
+          set -e
+          cat "$RUNNER_TEMP/ready-before.log"
+          if [ "$result" -eq 0 ]; then echo 'Premature-ready assertion unexpectedly held'; exit 1; fi
+          grep -q 'generation = 1, want 0: readiness fired before the inner wrapper recorded completion' "$RUNNER_TEMP/ready-before.log"
+          if grep -q 'build failed' "$RUNNER_TEMP/ready-before.log"; then exit 1; fi
+          rm internal/acp/review_ready_signal_test.go
+      - name: Verify the existing deterministic guard before dropping the flaky duplicate
+        run: |
+          set -o pipefail
+          go test -race -count=100 ./internal/acp -run '^TestInterruptibleReadCompletionWinsBeforeResultPublication$' 2>&1 | tee "$RUNNER_TEMP/guard-before.log"
+      - name: Prepare a test-only patch and run the ACP race suite
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('internal/acp/jsonrpc_test.go')
+          s = p.read_text()
+          start = s.index('// TestInterruptibleReaderPrefersDecidedResultOverCancellation is the regression')
+          end = s.index('// TestInterruptibleReadCompletionWinsBeforeResultPublication exercises the', start)
+          p.write_text(s[:start] + s[end:])
+          PY
+          gofmt -w internal/acp/jsonrpc_test.go
+          git diff --check
+          git diff -- internal/acp/jsonrpc_test.go > "$RUNNER_TEMP/ci-test-fix.patch"
+          set -o pipefail
+          go test -race -count=3 ./internal/acp 2>&1 | tee "$RUNNER_TEMP/after.log"
+      - name: Prove the retained guard still detects missing completion arbitration
+        run: |
+          cp internal/acp/jsonrpc.go "$RUNNER_TEMP/jsonrpc-before.go"
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('internal/acp/jsonrpc.go')
+          s = p.read_text()
+          needle = '\t\tdecision.complete()\n'
+          assert s.count(needle) == 1
+          p.write_text(s.replace(needle, '', 1))
+          PY
+          set +e
+          go test -count=1 ./internal/acp -run '^TestInterruptibleReadCompletionWinsBeforeResultPublication$' > "$RUNNER_TEMP/guard-broken.log" 2>&1
+          result=$?
+          set -e
+          cat "$RUNNER_TEMP/guard-broken.log"
+          cp "$RUNNER_TEMP/jsonrpc-before.go" internal/acp/jsonrpc.go
+          if [ "$result" -eq 0 ]; then echo 'Missing completion was not detected'; exit 1; fi
+          grep -q 'cancellation claimed a read that completed before result publication' "$RUNNER_TEMP/guard-broken.log"
+          if grep -q 'build failed' "$RUNNER_TEMP/guard-broken.log"; then exit 1; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: acp-readiness-evidence
+          path: |
+            ${{ runner.temp }}/ready-before.log
+            ${{ runner.temp }}/guard-before.log
+            ${{ runner.temp }}/after.log
+            ${{ runner.temp }}/guard-broken.log
+            ${{ runner.temp }}/ci-test-fix.patch
