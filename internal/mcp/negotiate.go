@@ -107,11 +107,12 @@ func negotiateProtocol(ctx context.Context, request func(context.Context, string
 // version. Explicit missing-field or authentication diagnostics are different:
 // changing the version cannot repair those failures.
 func unrelatedInitializeRejection(rejected *rpcError) bool {
-	message := strings.ToLower(rejected.Message)
-	for _, marker := range []string{"unauthorized", "unauthenticated", "authentication", "authorization", "forbidden", "invalid credential", "invalid api key"} {
-		if strings.Contains(message, marker) {
-			return true
-		}
+	if initializeAuthenticationFailure(rejected.Message) {
+		return true
+	}
+	var data any
+	if json.Unmarshal(rejected.Data, &data) == nil && initializeDataAuthenticationFailure(data) {
+		return true
 	}
 	var detail struct {
 		Missing string `json:"missing"`
@@ -119,6 +120,36 @@ func unrelatedInitializeRejection(rejected *rpcError) bool {
 	if json.Unmarshal(rejected.Data, &detail) == nil {
 		missing := strings.ReplaceAll(strings.ToLower(detail.Missing), "_", "")
 		return missing != "" && missing != "protocolversion" && missing != "version"
+	}
+	return false
+}
+
+func initializeAuthenticationFailure(message string) bool {
+	message = strings.ToLower(message)
+	for _, marker := range []string{"unauthorized", "unauthenticated", "authentication", "authorization", "forbidden", "invalid credential", "invalid api key"} {
+		if strings.Contains(message, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func initializeDataAuthenticationFailure(value any) bool {
+	switch typed := value.(type) {
+	case string:
+		return initializeAuthenticationFailure(typed)
+	case []any:
+		for _, item := range typed {
+			if initializeDataAuthenticationFailure(item) {
+				return true
+			}
+		}
+	case map[string]any:
+		for _, item := range typed {
+			if initializeDataAuthenticationFailure(item) {
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -181,13 +212,16 @@ func advertisedProtocolVersions(rejected *rpcError) (map[string]bool, bool) {
 	}
 	for _, text := range texts {
 		for _, label := range supportedVersionLabel.FindAllStringIndex(text, -1) {
-			if strings.HasSuffix(strings.ToLower(strings.TrimSpace(text[:label[0]])), "not") {
+			prefix := strings.TrimSpace(text[:label[0]])
+			if len(prefix) >= 3 && strings.EqualFold(prefix[len(prefix)-3:], "not") {
 				continue
 			}
 			list := text[label[1]:]
 			for {
 				list = strings.TrimLeft(list, " \t\r\n,;|/[]()\"'`")
-				list = protocolVersionConjunction.ReplaceAllString(list, "")
+				if conjunction := protocolVersionConjunction.FindStringIndex(list); conjunction != nil {
+					list = list[conjunction[1]:]
+				}
 				version := protocolVersionPrefix.FindString(list)
 				if version == "" {
 					break
