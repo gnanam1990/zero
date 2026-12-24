@@ -1,0 +1,45 @@
+name: MCP parser allocation diagnosis
+
+on:
+  push:
+    branches:
+      - ci/mcp-parser-profile-20261224
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Profile the actual parser in isolation
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > internal/mcp/parser_profile_diagnostic_test.go <<'GO'
+          package mcp
+          import ("strings"; "testing"; "runtime")
+          func TestProfileProtocolParser(t *testing.T) {
+            for _, msg := range []string{
+              "Unsupported protocol version. Supported: " + strings.Repeat("2025-06-18, ", 2048),
+              "Unsupported protocol version. " + strings.Repeat("Supported: 2025-06-18. ", 2048),
+            } {
+              var before, after runtime.MemStats
+              runtime.ReadMemStats(&before)
+              advertisedProtocolVersions(&rpcError{Message: msg})
+              runtime.ReadMemStats(&after)
+              t.Logf("%d input bytes allocated %d bytes", len(msg), after.TotalAlloc-before.TotalAlloc)
+            }
+          }
+          GO
+          go test -race -count=1 -v -run '^TestProfileProtocolParser$' -memprofile=parser.mem ./internal/mcp
+          go tool pprof -top -alloc_space parser.mem
+          go tool pprof -list=advertisedProtocolVersions -alloc_space parser.mem
