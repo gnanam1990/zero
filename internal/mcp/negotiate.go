@@ -17,8 +17,6 @@ const legacyProtocolVersion = "2024-11-05"
 
 var protocolVersionPattern = regexp.MustCompile(`\b[0-9]{4}-[0-9]{2}-[0-9]{2}\b`)
 var supportedVersionLabel = regexp.MustCompile(`(?i)\bsupported(?:[\s_-]+(?:protocol[\s_-]+)?versions?)?\s*(?::|=|\bare\b)\s*`)
-var protocolVersionPrefix = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}\b`)
-var protocolVersionConjunction = regexp.MustCompile(`(?i)^(?:and|or)\s+`)
 
 func negotiateProtocol(ctx context.Context, request func(context.Context, string, any, any) error) (string, error) {
 	version := clientProtocolVersions[0]
@@ -219,13 +217,14 @@ func advertisedProtocolVersions(rejected *rpcError) (map[string]bool, bool) {
 			list := text[label[1]:]
 			for {
 				list = strings.TrimLeft(list, " \t\r\n,;|/[]()\"'`")
-				// Keep anchored matches bounded too: regexp's backtracking
-				// storage otherwise grows with every remaining suffix.
-				if conjunction := protocolVersionConjunction.FindStringIndex(list[:min(4, len(list))]); conjunction != nil {
-					list = strings.TrimLeft(list[conjunction[1]:], " \t\r\n\f")
+				for _, conjunction := range []string{"and", "or"} {
+					if len(list) > len(conjunction) && strings.EqualFold(list[:len(conjunction)], conjunction) &&
+						strings.ContainsRune(" \t\r\n\f", rune(list[len(conjunction)])) {
+						list = strings.TrimLeft(list[len(conjunction):], " \t\r\n\f")
+						break
+					}
 				}
-				// Ten date bytes and the following word-boundary byte suffice.
-				version := protocolVersionPrefix.FindString(list[:min(11, len(list))])
+				version := protocolVersionAtStart(list)
 				if version == "" {
 					break
 				}
@@ -235,4 +234,25 @@ func advertisedProtocolVersions(rejected *rpcError) (map[string]bool, bool) {
 		}
 	}
 	return versions, true
+}
+
+// protocolVersionAtStart reads the fixed ASCII date and its word boundary.
+// Avoid a regexp per date: under -race its pooled scratch storage is frequently
+// discarded, which makes even a short match allocate substantially.
+func protocolVersionAtStart(text string) string {
+	if len(text) < 10 || text[4] != '-' || text[7] != '-' {
+		return ""
+	}
+	for _, index := range []int{0, 1, 2, 3, 5, 6, 8, 9} {
+		if text[index] < '0' || text[index] > '9' {
+			return ""
+		}
+	}
+	if len(text) > 10 {
+		next := text[10]
+		if next == '_' || next >= '0' && next <= '9' || next >= 'a' && next <= 'z' || next >= 'A' && next <= 'Z' {
+			return ""
+		}
+	}
+	return text[:10]
 }

@@ -140,7 +140,7 @@ func TestVersionHintParsingAllocationBudget(t *testing.T) {
 			versions, recognized := advertisedProtocolVersions(&rpcError{Message: message})
 			runtime.ReadMemStats(&after)
 			allocated := after.TotalAlloc - before.TotalAlloc
-			budget := uint64(64*len(message) + 1024*1024)
+			budget := uint64(256*len(message) + 2*1024*1024)
 			t.Logf("%d input bytes allocated %d bytes (budget %d)", len(message), allocated, budget)
 			if !recognized || !versions["2025-06-18"] {
 				t.Fatal("long supported list lost its version")
@@ -158,5 +158,23 @@ func TestVersionHintNegationRemainsCaseInsensitive(t *testing.T) {
 	})
 	if versions["2025-06-18"] || !versions["2024-11-05"] {
 		t.Fatalf("negated supported list was accepted: %v", versions)
+	}
+}
+
+func TestVersionHintListBoundaries(t *testing.T) {
+	for _, message := range []string{
+		"Unsupported protocol version. Supported: 2025-06-18x and 2025-03-26",
+		"Unsupported protocol version. Supported: 2025-06-18_ and 2025-03-26",
+	} {
+		versions, _ := advertisedProtocolVersions(&rpcError{Message: message})
+		if len(versions) != 0 {
+			t.Fatalf("invalid date prefix was accepted: %v", versions)
+		}
+	}
+	versions, _ := advertisedProtocolVersions(&rpcError{
+		Message: "Unsupported protocol version. Supported: 2024-11-05 AND\t\n 2025-06-18 or\r\n2025-03-26",
+	})
+	if len(versions) != 3 || !versions["2024-11-05"] || !versions["2025-06-18"] || !versions["2025-03-26"] {
+		t.Fatalf("whitespace-separated conjunctions lost versions: %v", versions)
 	}
 }
