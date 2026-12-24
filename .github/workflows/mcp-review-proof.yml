@@ -1,0 +1,61 @@
+name: MCP review regression proof
+
+on:
+  push:
+    branches:
+      - ci/mcp-review-20261224
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: current
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 36da2abccd2d4078de4be8e2cf7dd8f9fe33dfac
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: current/go.mod
+          cache-dependency-path: current/go.sum
+      - name: Current MCP race suite
+        working-directory: current
+        run: go test -race -count=1 -v ./internal/mcp
+      - name: Previous PR head must fail each new regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp current/internal/mcp/protocol_rejection_regression_test.go baseline/internal/mcp/
+          cd baseline
+          tests=(
+            'TestNegotiationStopsForAuthenticationInErrorData'
+            'TestNegotiationStopsForIncompleteHTTPRejection'
+            'TestVersionHintParsingAllocationBudget/dates'
+            'TestVersionHintParsingAllocationBudget/labels'
+          )
+          messages=(
+            'authentication rejection sent 2 initialize requests'
+            'incomplete HTTP rejection sent 2 initialize requests'
+            'version hint parsing allocated'
+            'version hint parsing allocated'
+          )
+          for i in "${!tests[@]}"; do
+            set +e
+            go test -race -count=1 -v ./internal/mcp -run "^${tests[$i]}$" > proof.log 2>&1
+            code=$?
+            set -e
+            cat proof.log
+            if [ "$code" -eq 0 ]; then
+              echo "::error::previous head unexpectedly passed ${tests[$i]}"
+              exit 1
+            fi
+            grep -F "${messages[$i]}" proof.log
+          done
