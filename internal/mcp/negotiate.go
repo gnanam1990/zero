@@ -219,10 +219,13 @@ func advertisedProtocolVersions(rejected *rpcError) (map[string]bool, bool) {
 			list := text[label[1]:]
 			for {
 				list = strings.TrimLeft(list, " \t\r\n,;|/[]()\"'`")
-				if conjunction := protocolVersionConjunction.FindStringIndex(list); conjunction != nil {
-					list = list[conjunction[1]:]
+				// Keep anchored matches bounded too: regexp's backtracking
+				// storage otherwise grows with every remaining suffix.
+				if conjunction := protocolVersionConjunction.FindStringIndex(list[:min(4, len(list))]); conjunction != nil {
+					list = strings.TrimLeft(list[conjunction[1]:], " \t\r\n\f")
 				}
-				version := protocolVersionPrefix.FindString(list)
+				// Ten date bytes and the following word-boundary byte suffice.
+				version := protocolVersionPrefix.FindString(list[:min(11, len(list))])
 				if version == "" {
 					break
 				}
