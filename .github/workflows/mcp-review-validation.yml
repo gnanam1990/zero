@@ -1,7 +1,6 @@
 name: MCP review validation
 
 on:
-  pull_request:
   push:
     branches:
       - ci/mcp-review-20261224

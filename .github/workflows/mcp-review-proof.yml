@@ -26,6 +26,9 @@ jobs:
         with:
           go-version-file: current/go.mod
           cache-dependency-path: current/go.sum
+      - name: Show formatter diff
+        working-directory: current
+        run: gofmt -d internal/mcp/protocol_rejection_regression_test.go
       - name: Current MCP race suite
         working-directory: current
         run: go test -race -count=1 -v ./internal/mcp
