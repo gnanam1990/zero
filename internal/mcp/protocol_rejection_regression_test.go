@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/Twigpine/zero/internal/aimlapi"
 )
 
 func TestNegotiationStopsForAuthenticationInErrorData(t *testing.T) {
@@ -86,7 +88,7 @@ func TestNegotiationStopsForIncompleteHTTPRejection(t *testing.T) {
 						calls++
 						response := fakeHTTPResponse(request, 400, "")
 						response.Body = io.NopCloser(incompleteRejectionBody{
-							Reader: strings.NewReader("partial response "+scrubTestKey), err: readErr,
+							Reader: strings.NewReader("partial response " + scrubTestKey), err: readErr,
 						})
 						defer response.Body.Close()
 						return httpRPCStatusError(server, response, rpcMessage{ID: 1, Method: method}, scrubTestKey)
