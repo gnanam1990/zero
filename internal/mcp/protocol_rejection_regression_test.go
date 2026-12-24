@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"os/exec"
 	"runtime"
 	"strings"
 	"testing"
@@ -114,6 +116,22 @@ func TestVersionHintParsingAllocationBudget(t *testing.T) {
 		"labels": "Unsupported protocol version. " + strings.Repeat("Supported: 2025-06-18. ", 2048),
 	} {
 		t.Run(name, func(t *testing.T) {
+			// TotalAlloc counts every goroutine. Keep other MCP fixtures' work
+			// out of this measurement by running only this case in a child.
+			if os.Getenv("ZERO_TEST_MCP_HINT_ALLOCATION_CHILD") != "1" {
+				executable, err := os.Executable()
+				if err != nil {
+					t.Fatal(err)
+				}
+				command := exec.CommandContext(t.Context(), executable, "-test.run=^"+t.Name()+"$", "-test.v=true")
+				command.Env = append(os.Environ(), "ZERO_TEST_MCP_HINT_ALLOCATION_CHILD=1")
+				output, err := command.CombinedOutput()
+				t.Log(string(output))
+				if err != nil {
+					t.Fatalf("isolated version hint allocation test: %v", err)
+				}
+				return
+			}
 			// Warm regexp pools before measuring. The allowance is deliberately
 			// loose; the old suffix/prefix copies allocate tens of megabytes.
 			advertisedProtocolVersions(&rpcError{Message: "Unsupported protocol version. Supported: 2025-06-18"})
